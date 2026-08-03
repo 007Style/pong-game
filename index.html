@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pong Game</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+        }
+
+        #gameContainer {
+            text-align: center;
+        }
+
+        canvas {
+            background: #000;
+            border: 4px solid #fff;
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.5);
+            display: block;
+            margin: 0 auto;
+        }
+
+        #instructions {
+            color: #fff;
+            margin-top: 20px;
+            font-size: 16px;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+        }
+
+        #instructions p {
+            margin: 5px 0;
+        }
+
+        .key {
+            background: rgba(255, 255, 255, 0.2);
+            padding: 2px 8px;
+            border-radius: 3px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="pongCanvas" width="800" height="600"></canvas>
+        <div id="instructions">
+            <p>Use <span class="key">← →</span> Arrow Keys or <span class="key">MOUSE</span> to move your paddle</p>
+            <p>Press <span class="key">SPACE</span> to start/restart the game</p>
+            <p>First to 5 points wins!</p>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('pongCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Audio Context for sound effects
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+        // Game state
+        const game = {
+            running: false,
+            winner: null
+        };
+
+        // Ball object
+        const ball = {
+            x: canvas.width / 2,
+            y: canvas.height / 2,
+            radius: 8,
+            speedX: 5,
+            speedY: 5,
+            baseSpeed: 5,
+            maxSpeed: 12,
+            trail: []
+        };
+
+        // Player paddle (bottom)
+        const player = {
+            x: canvas.width / 2 - 60,
+            y: canvas.height - 30,
+            width: 120,
+            height: 15,
+            speed: 8,
+            score: 0
+        };
+
+        // AI paddle (top)
+        const ai = {
+            x: canvas.width / 2 - 60,
+            y: 15,
+            width: 120,
+            height: 15,
+            speed: 4.5, // Medium difficulty
+            score: 0
+        };
+
+        // Keyboard state
+        const keys = {
+            left: false,
+            right: false
+        };
+
+        // Mouse position
+        let mouseX = canvas.width / 2;
+
+        // Event listeners
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft') keys.left = true;
+            if (e.key === 'ArrowRight') keys.right = true;
+            if (e.key === ' ') {
+                e.preventDefault();
+                if (!game.running || game.winner) {
+                    startGame();
+                }
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowLeft') keys.left = false;
+            if (e.key === 'ArrowRight') keys.right = false;
+        });
+
+        // Mouse move event listener
+        canvas.addEventListener('mousemove', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            mouseX = e.clientX - rect.left;
+        });
+
+        // Sound generation functions
+        function playHitSound() {
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            
+            oscillator.frequency.value = 300;
+            oscillator.type = 'square';
+            
+            gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.1);
+            
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.1);
+        }
+
+        function playWallSound() {
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            
+            oscillator.frequency.value = 200;
+            oscillator.type = 'sine';
+            
+            gainNode.gain.setValueAtTime(0.2, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.1);
+            
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.1);
+        }
+
+        function playScoreSound() {
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            
+            oscillator.frequency.setValueAtTime(400, audioContext.currentTime);
+            oscillator.frequency.exponentialRampToValueAtTime(600, audioContext.currentTime + 0.2);
+            oscillator.type = 'triangle';
+            
+            gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.3);
+            
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.3);
+        }
+
+        // Start/restart game
+        function startGame() {
+            game.running = true;
+            game.winner = null;
+            player.score = 0;
+            ai.score = 0;
+            resetBall();
+        }
+
+        // Reset ball to center
+        function resetBall() {
+            ball.x = canvas.width / 2;
+            ball.y = canvas.height / 2;
+            ball.speedX = ball.baseSpeed * (Math.random() > 0.5 ? 1 : -1);
+            ball.speedY = ball.baseSpeed * (Math.random() > 0.5 ? 1 : -1);
+            ball.trail = [];
+        }
+
+        // Update player paddle
+        function updatePlayer() {
+            // Mouse control - center paddle on mouse position
+            const targetX = mouseX - player.width / 2;
+            
+            // Smooth movement towards mouse position
+            const dx = targetX - player.x;
+            if (Math.abs(dx) > 1) {
+                player.x += dx * 0.2; // Smooth interpolation
+            }
+            
+            // Keyboard controls (override mouse if keys are pressed)
+            if (keys.left && player.x > 0) {
+                player.x -= player.speed;
+            }
+            if (keys.right && player.x + player.width < canvas.width) {
+                player.x += player.speed;
+            }
+            
+            // Keep paddle within bounds
+            if (player.x < 0) player.x = 0;
+            if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+        }
+
+        // Update AI paddle (medium difficulty)
+        function updateAI() {
+            const paddleCenter = ai.x + ai.width / 2;
+            const ballCenter = ball.x;
+            
+            // AI only reacts when ball is moving towards it
+            if (ball.speedY < 0) {
+                // Add some prediction and reaction delay for medium difficulty
+                const targetX = ball.x + ball.speedX * 10;
+                
+                if (paddleCenter < targetX - 10) {
+                    ai.x += ai.speed;
+                } else if (paddleCenter > targetX + 10) {
+                    ai.x -= ai.speed;
+                }
+            }
+            
+            // Keep AI paddle within bounds
+            if (ai.x < 0) ai.x = 0;
+            if (ai.x + ai.width > canvas.width) ai.x = canvas.width - ai.width;
+        }
+
+        // Update ball
+        function updateBall() {
+            // Add to trail
+            ball.trail.push({ x: ball.x, y: ball.y });
+            if (ball.trail.length > 10) {
+                ball.trail.shift();
+            }
+
+            ball.x += ball.speedX;
+            ball.y += ball.speedY;
+
+            // Wall collision (left and right)
+            if (ball.x - ball.radius < 0 || ball.x + ball.radius > canvas.width) {
+                ball.speedX = -ball.speedX;
+                playWallSound();
+            }
+
+            // Player paddle collision
+            if (ball.y + ball.radius > player.y &&
+                ball.y - ball.radius < player.y + player.height &&
+                ball.x > player.x &&
+                ball.x < player.x + player.width) {
+                
+                ball.speedY = -Math.abs(ball.speedY);
+                
+                // Add angle based on where ball hits paddle
+                const hitPos = (ball.x - player.x) / player.width;
+                ball.speedX = (hitPos - 0.5) * 10;
+                
+                // Increase speed slightly
+                increaseBallSpeed();
+                playHitSound();
+            }
+
+            // AI paddle collision
+            if (ball.y - ball.radius < ai.y + ai.height &&
+                ball.y + ball.radius > ai.y &&
+                ball.x > ai.x &&
+                ball.x < ai.x + ai.width) {
+                
+                ball.speedY = Math.abs(ball.speedY);
+                
+                // Add angle based on where ball hits paddle
+                const hitPos = (ball.x - ai.x) / ai.width;
+                ball.speedX = (hitPos - 0.5) * 10;
+                
+                // Increase speed slightly
+                increaseBallSpeed();
+                playHitSound();
+            }
+
+            // Score points
+            if (ball.y - ball.radius < 0) {
+                player.score++;
+                playScoreSound();
+                checkWinner();
+                resetBall();
+            }
+            if (ball.y + ball.radius > canvas.height) {
+                ai.score++;
+                playScoreSound();
+                checkWinner();
+                resetBall();
+            }
+        }
+
+        // Increase ball speed gradually
+        function increaseBallSpeed() {
+            const currentSpeed = Math.sqrt(ball.speedX ** 2 + ball.speedY ** 2);
+            if (currentSpeed < ball.maxSpeed) {
+                const speedMultiplier = 1.05;
+                ball.speedX *= speedMultiplier;
+                ball.speedY *= speedMultiplier;
+            }
+        }
+
+        // Check for winner
+        function checkWinner() {
+            if (player.score >= 5) {
+                game.winner = 'Player';
+                game.running = false;
+            } else if (ai.score >= 5) {
+                game.winner = 'AI';
+                game.running = false;
+            }
+        }
+
+        // Get ball color based on speed
+        function getBallColor() {
+            const currentSpeed = Math.sqrt(ball.speedX ** 2 + ball.speedY ** 2);
+            const speedRatio = (currentSpeed - ball.baseSpeed) / (ball.maxSpeed - ball.baseSpeed);
+            
+            if (speedRatio < 0.3) return '#fff';
+            if (speedRatio < 0.6) return '#ffff00';
+            if (speedRatio < 0.8) return '#ff9900';
+            return '#ff0000';
+        }
+
+        // Draw everything
+        function draw() {
+            // Clear canvas
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw center line
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath();
+            ctx.moveTo(0, canvas.height / 2);
+            ctx.lineTo(canvas.width, canvas.height / 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Draw ball trail
+            ball.trail.forEach((pos, index) => {
+                const alpha = (index + 1) / ball.trail.length * 0.5;
+                ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, ball.radius * 0.7, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Draw ball
+            ctx.fillStyle = getBallColor();
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Draw ball glow effect when fast
+            const currentSpeed = Math.sqrt(ball.speedX ** 2 + ball.speedY ** 2);
+            if (currentSpeed > ball.baseSpeed * 1.5) {
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = getBallColor();
+                ctx.beginPath();
+                ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+
+            // Draw player paddle
+            ctx.fillStyle = '#00ff00';
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+            ctx.strokeStyle = '#00cc00';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(player.x, player.y, player.width, player.height);
+
+            // Draw AI paddle
+            ctx.fillStyle = '#ff0000';
+            ctx.fillRect(ai.x, ai.y, ai.width, ai.height);
+            ctx.strokeStyle = '#cc0000';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(ai.x, ai.y, ai.width, ai.height);
+
+            // Draw scores
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 48px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText(ai.score, canvas.width / 2, 80);
+            ctx.fillText(player.score, canvas.width / 2, canvas.height - 40);
+
+            // Draw labels
+            ctx.font = '16px Arial';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+            ctx.fillText('AI', canvas.width / 2, 110);
+            ctx.fillText('PLAYER', canvas.width / 2, canvas.height - 60);
+
+            // Draw speed indicator
+            const speedRatio = ((currentSpeed - ball.baseSpeed) / (ball.maxSpeed - ball.baseSpeed)) * 100;
+            if (speedRatio > 0) {
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+                ctx.font = '14px Arial';
+                ctx.textAlign = 'left';
+                ctx.fillText(`Speed: ${Math.round(speedRatio)}%`, 10, 20);
+            }
+
+            // Draw start message
+            if (!game.running && !game.winner) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = '#fff';
+                ctx.font = 'bold 48px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('PONG', canvas.width / 2, canvas.height / 2 - 40);
+                ctx.font = '24px Arial';
+                ctx.fillText('Press SPACE to Start', canvas.width / 2, canvas.height / 2 + 20);
+            }
+
+            // Draw winner message
+            if (game.winner) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = game.winner === 'Player' ? '#00ff00' : '#ff0000';
+                ctx.font = 'bold 64px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(`${game.winner} Wins!`, canvas.width / 2, canvas.height / 2 - 20);
+                ctx.fillStyle = '#fff';
+                ctx.font = '24px Arial';
+                ctx.fillText('Press SPACE to Play Again', canvas.width / 2, canvas.height / 2 + 40);
+            }
+        }
+
+        // Game loop
+        function gameLoop() {
+            if (game.running) {
+                updatePlayer();
+                updateAI();
+                updateBall();
+            }
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start the game loop
+        gameLoop();
+    </script>
+</body>
+</html>
